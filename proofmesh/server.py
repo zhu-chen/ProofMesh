@@ -382,7 +382,9 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                 return self.reply(200, service.get_dispatch_queue(
                     model_family=query.get("model_family", ["unknown"])[0], required_tags=query.get("required_tags"),
-                    limit=int(query.get("limit", ["50"])[0]), model_id=query.get("model_id", ["unknown"])[0]))
+                    limit=int(query.get("limit", ["50"])[0]), model_id=query.get("model_id", ["unknown"])[0],
+                    difficulties=query.get("difficulties"), max_tier_distance=(
+                        int(query["max_tier_distance"][0]) if "max_tier_distance" in query else None)))
             if parts[:2] == ["api", "tasks"]:
                 if len(parts) == 4 and parts[3] == "explorations":
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)

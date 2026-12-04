@@ -26,7 +26,7 @@ from .admission import IMAGE, digest, validate_host_url
 from . import clients as client_adapters
 from .dispatch_replay import replay_dispatch
 from .attribution import normalize_model_id
-from .model_tiers import classify_model, load_tier_overrides, tier_catalog_payload
+from .model_tiers import NODE_DIFFICULTIES, classify_model, load_tier_overrides, tier_catalog_payload
 from .db import NOTE_KINDS, REPLAN_PROPOSAL_STATUSES, ProofMeshDB
 from .local_config import (PATH_KEYS, REPO_MARKERS, TOOLKIT_MARKERS, add_local_options, build_lean_env, find_lake_in_dir,
                            is_lean_project, load_verifier_config, resolve_local_paths)
@@ -441,7 +441,12 @@ def read_payload(args, resource=""):
         if resource and task is not None:
             path += "/" + resource
         if resource == "dispatch-queue":
-            path += "?" + urlencode({"model_id": args.model_id, "limit": args.limit})
+            query = {"model_id": args.model_id, "limit": args.limit}
+            if args.difficulties:
+                query["difficulties"] = args.difficulties
+            if args.max_tier_distance is not None:
+                query["max_tier_distance"] = args.max_tier_distance
+            path += "?" + urlencode(query, doseq=True)
         if resource == "metacognition":
             path += "?" + urlencode({"detail": getattr(args, "detail", "full")})
         if resource == "live" and not args.token:
@@ -471,7 +476,8 @@ def read_payload(args, resource=""):
             # preview keeps filtering by it; never leave the backend unset, because an
             # unset backend used to resolve to mock and would now refuse to start.
             backend = backends[0] if len(backends) == 1 else (host[0] if host else "mock")
-            return ProofMeshService(db, Verifier(backend)).get_dispatch_queue(model_id=args.model_id, limit=args.limit)
+            return ProofMeshService(db, Verifier(backend)).get_dispatch_queue(
+                model_id=args.model_id, limit=args.limit, difficulties=args.difficulties, max_tier_distance=args.max_tier_distance)
         service = ProofMeshService(db, Verifier("mock"), enable_metacognition=resource == "metacognition")
         if resource == "metacognition":
             return service.get_metacognition_report(task, detail=getattr(args, "detail", "full"))
@@ -900,6 +906,8 @@ def main(argv=None):
             p.add_argument("--on-event-cmd", help="executable and arguments; event JSON is passed in the environment")
         elif command == "dispatch-queue":
             p.add_argument("--model-id", default="unknown", help="preview dispatch for this model")
+            p.add_argument("--difficulty", action="append", dest="difficulties", choices=NODE_DIFFICULTIES)
+            p.add_argument("--max-tier-distance", type=int, choices=range(4))
             p.add_argument("--limit", type=int, default=50, help="number of eligible nodes to capture")
         elif command not in ("leaderboard", "verifiers", "live"):
             p.add_argument("task_id", nargs="?" if command == "status" else None)

@@ -33,7 +33,9 @@ def replay_dispatch(snapshot, task_id, budget=1):
         if not isinstance(node_id, str) or not node_id or node_id in seen:
             raise ValueError("task queue has a missing or duplicate node_id")
         seen.add(node_id)
-        for key in ("deps_ready", "has_checkpoint"):
+        # Older snapshots predate the optional family retry policy.
+        row = {"family_retry_deferred": False, **row}
+        for key in ("deps_ready", "has_checkpoint", "family_retry_deferred"):
             if type(row.get(key)) is not bool:
                 raise ValueError(f"task queue has an invalid {key}")
         for key in ("unblock_count", "tier_distance", "diversity_rank", "fair_share_load", "priority"):
@@ -43,19 +45,17 @@ def replay_dispatch(snapshot, task_id, budget=1):
                 raise ValueError(f"task queue has an invalid {key}")
         candidates.append((position, row))
 
-    # Only reorder Host-eligible candidates.  Prefer ready dependencies, then
-    # nodes that unblock more dependants; use model fit and the existing fairness
-    # signals for ties.  Original position makes the result deterministic.
+    # Preserve readiness and retry policy while moving unblock count ahead of model fit.
     def critical_path_key(item):
         position, row = item
-        return (-int(row["deps_ready"]), -row["unblock_count"], row["tier_distance"],
+        return (-int(row["deps_ready"]), row["family_retry_deferred"], -row["unblock_count"], row["tier_distance"],
                 -row["diversity_rank"], row["fair_share_load"], -int(row["has_checkpoint"]),
                 -row["priority"], position)
 
     baseline = [row["node_id"] for _, row in candidates[:budget]]
     proposed = [row["node_id"] for _, row in sorted(candidates, key=critical_path_key)[:budget]]
     details = {row["node_id"]: {key: row[key] for key in
-               ("deps_ready", "unblock_count", "tier_distance", "diversity_rank",
+               ("deps_ready", "family_retry_deferred", "unblock_count", "tier_distance", "diversity_rank",
                 "fair_share_load", "has_checkpoint", "priority")}
                for _, row in candidates}
     return {"task_id": task_id, "budget": budget, "captured_candidates": len(candidates),

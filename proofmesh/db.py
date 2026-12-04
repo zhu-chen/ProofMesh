@@ -67,7 +67,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     allowed_imports TEXT NOT NULL DEFAULT '[]',
     shared_prelude TEXT NOT NULL DEFAULT '', owner_planner TEXT, co_planners TEXT NOT NULL DEFAULT '[]',
     priority INTEGER NOT NULL DEFAULT 10 CHECK(priority BETWEEN 1 AND 100), tags TEXT NOT NULL DEFAULT '[]',
-    dispatch_enabled INTEGER NOT NULL DEFAULT 1 CHECK(dispatch_enabled IN (0,1))
+    dispatch_enabled INTEGER NOT NULL DEFAULT 1 CHECK(dispatch_enabled IN (0,1)),
+    family_retry_delay_seconds INTEGER NOT NULL DEFAULT 0 CHECK(family_retry_delay_seconds >= 0)
 );
 CREATE TABLE IF NOT EXISTS task_notes (
     note_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -365,7 +366,17 @@ class ProofMeshDB:
                                      ("last_expiry_at", "REAL"), ("cooldown_until", "REAL")):
                 if name not in worker_columns:
                     conn.execute(f"ALTER TABLE verifier_workers ADD COLUMN {name} {definition}")
-            if "member_key" not in {r["name"] for r in conn.execute("PRAGMA table_info(negative_cache)")}:
+            cache_columns = {r["name"] for r in conn.execute("PRAGMA table_info(negative_cache)")}
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='family_failures'").fetchone():
+                conn.execute("""CREATE TABLE family_failures (
+                    node_id TEXT NOT NULL REFERENCES nodes, version INTEGER NOT NULL, model_family TEXT NOT NULL,
+                    last_reported_at REAL NOT NULL, PRIMARY KEY (node_id, version, model_family))""")
+                if "reported_at" in cache_columns:
+                    # Boards from the initial retry-delay implementation timestamped cached diagnostics.
+                    conn.execute("""INSERT INTO family_failures SELECT node_id,version,model_family,max(reported_at)
+                        FROM negative_cache WHERE reported_at IS NOT NULL AND model_family!='unknown'
+                        GROUP BY node_id,version,model_family""")
+            if "member_key" not in cache_columns:
                 conn.execute("ALTER TABLE negative_cache ADD COLUMN member_key TEXT NOT NULL DEFAULT ''")
             job_columns = {r["name"] for r in conn.execute("PRAGMA table_info(verification_jobs)")}
             if "required_imports" not in job_columns:
@@ -422,6 +433,7 @@ class ProofMeshDB:
                 ("owner_planner", "TEXT"), ("co_planners", "TEXT NOT NULL DEFAULT '[]'"),
                 ("priority", "INTEGER NOT NULL DEFAULT 10 CHECK(priority BETWEEN 1 AND 100)"),
                 ("tags", "TEXT NOT NULL DEFAULT '[]'"),
+                ("family_retry_delay_seconds", "INTEGER NOT NULL DEFAULT 0 CHECK(family_retry_delay_seconds >= 0)"),
                 ("dispatch_enabled", "INTEGER NOT NULL DEFAULT 1 CHECK(dispatch_enabled IN (0,1))"),
             ):
                 if name not in task_columns:

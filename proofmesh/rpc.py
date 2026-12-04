@@ -125,6 +125,15 @@ def tool_definition(name):
             schema = {"type": "array", "items": {"type": "string"}}
             if key == "imports" and name == "submit_skeleton":
                 schema["description"] = "Additional allowed imports shared by all holes. Parent imports are inherited."
+        elif key == "difficulties":
+            schema = {"type": "array", "minItems": 1, "items": {"type": "string", "enum": list(NODE_DIFFICULTIES)},
+                      "description": "Only consider nodes with one of these difficulties on this call."}
+        elif key == "max_tier_distance":
+            schema = {"type": "integer", "minimum": 0, "maximum": 3,
+                      "description": "Only consider nodes within this distance of the caller tier."}
+        elif key == "family_retry_delay_seconds":
+            schema = {"type": "integer", "minimum": 0, "maximum": 2**63 - 1,
+                      "description": "Deprioritize recent same-family failures on this task for this many seconds. Zero disables."}
         elif key == "hole_dependencies":
             schema = {"type": "object", "maxProperties": 8,
                       "additionalProperties": {"type": "array", "items": {"type": "string"}},

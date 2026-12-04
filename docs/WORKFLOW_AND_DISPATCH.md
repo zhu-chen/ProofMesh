@@ -35,9 +35,15 @@ proofmesh tiers --url "$BASE"                        # 查询运行中的 Host �
 - 只有 S、A 档模型可以用 `submit_refinement` 或 `submit_skeleton` 拆分已认领的节点。用 `submit_refinement` 拆分节点时，未单独指定门槛的 `hard` 子节点继承父节点当前的 `min_tier`。`normal` 和 `chore` 子节点保留各自的设置。任务 Planner 或 Admin 可用 `set_node_routing` 调整门槛，传入 `min_tier=null` 即可清除。
 - Prover 认领时上报实际规范 `model_id`；Host 优先派发难度最匹配的节点，在满足 `min_tier` 时也可跨档补位。C、U 两档只接 S/A 模型通过 `submit_skeleton` 留下的孔，以及此前 B 档模型留下的骨架孔，使用 `submit_proof` 完成。
 
+#### 按次选择攻关范围
+
+`claim_next_node` 和 `get_dispatch_queue` 接受 `difficulties`（如 `["hard", "normal"]`）与 `max_tier_distance`（0–3）。两项同时给出时，节点须同时满足两项。距离按节点的 `preferred_tier` 或默认难度目标计算。`preferred_task_id` 只给符合条件的候选排序。例如，S 档成员调用 `claim_next_node(agent_id="lead", model_id="gpt-6.2-astra", difficulties=["hard"], max_tier_distance=0)`，若没有符合条件的开放节点，会收到 `dispatched=false`，其他成员可以照常领取例行题。CLI 预览可用 `dispatch-queue --difficulty hard --max-tier-distance 0`，重复 `--difficulty` 可选多个难度。
+
+Planner 可对单个课题调用 `update_task_policy(task_id=..., family_retry_delay_seconds=300)`，让同一模型族在该版本刚报告失败的节点，暂时排在同等任务偏好、依赖就绪状态的其他候选之后。新库和已有库的默认值都是 0，表示沿用原排序。Host 按节点、版本和模型族单独保存最近报告时间。诊断缓存淘汰旧策略时，已开始的窗口继续生效。旧记录缺少时间戳时仅参与既有多样性排序。`family_retry_deferred` 标出此项降权。其余合格候选耗尽时仍可领取该节点。需要独立复核时，Planner 可用 `set_node_guidance` 写明新路线，成员用 `claim_node` 直接认领符合门槛的节点。未具名模型族跳过这项偏好。
+
 ### 单课题离线派单回放（实验）
 
-可保存某一模型在派单时刻的**可领取队列**，在不写数据库、不领取节点的情况下，比较 Host 当前顺序与一个“先处理能解锁更多依赖的节点”顺序。两种顺序只使用同一批已通过模型门槛、骨架孔范围和 Lean 环境筛选的节点；回放结果不能证明另一种策略会更快完成证明。
+回放沿用快照里的依赖就绪和同族降权顺序，较早快照缺少降权字段时按未降权处理。可保存某一模型在派单时刻的**可领取队列**，在不写数据库、不领取节点的情况下，比较 Host 当前顺序与一个“先处理能解锁更多依赖的节点”顺序。两种顺序只使用同一批已通过模型门槛、骨架孔范围和 Lean 环境筛选的节点；回放结果不能证明另一种策略会更快完成证明。
 
 ```sh
 proofmesh dispatch-queue --url "$BASE" --token "$TOKEN" --model-id gpt-5.4 --limit 1000 --json > queue.json

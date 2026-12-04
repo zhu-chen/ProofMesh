@@ -75,3 +75,19 @@ def test_replay_rejects_non_finite_ranking_signals(field, value):
     row[field] = value
     with pytest.raises(ValueError, match=field):
         replay_dispatch({"queue": [row]}, "one")
+
+
+@pytest.mark.parametrize("unblock_count", [0, 3])
+def test_replay_preserves_family_deferral_before_unblock_and_fit(unblock_count):
+    fresh = candidate("fresh", unblock_count=0, tier_distance=1)
+    deferred = dict(candidate("deferred", unblock_count=unblock_count, tier_distance=0),
+                    family_retry_deferred=True)
+    snapshot = {"queue": [fresh, deferred]}
+    result = replay_dispatch(snapshot, "one", budget=1)
+    assert result["critical_path"] == result["baseline"] == ["fresh"]
+    assert not result["changed"] and not result["reasons"]["fresh"]["family_retry_deferred"]
+    assert replay_dispatch(snapshot, "one", budget=2)["reasons"]["deferred"]["family_retry_deferred"]
+
+    deferred["family_retry_deferred"] = "false"
+    with pytest.raises(ValueError, match="family_retry_deferred"):
+        replay_dispatch(snapshot, "one")
