@@ -25,6 +25,7 @@ ProofMesh 是为 [goldbach-proofs](https://github.com/CGandGameEngineLearner/gol
 | [五分钟角色指南](docs/ROLE_GUIDES.md) | 单人模式、Prover、Planner、独立 Verifier 与 Host 的开箱提示词和速查表 |
 | [成员接入指南](docs/MEMBER_ONBOARDING.md) | 管理员发普通或高级邀请链接、成员一键复制加入提示词、51 种 Agent 客户端配置 |
 | [协作工作流与分层派发](docs/WORKFLOW_AND_DISPATCH.md) | 闭合引理交接、多 Planner 调度、FrontierMath v2 / MathArena / AA HLE-Diamond 模型分档（[证据表](docs/MODEL_TIERS.md)）、自适应重规划、公告板与贡献榜 |
+| [红队审计](docs/RED_TEAM.md) | 确定性只读审查：冻结陈述一致性、拆题形状、依赖环、胶水覆盖与证明卫生 |
 | [Planner 的元认知层](docs/METACOGNITION.md) | 可选、默认关闭（`--metacognition`）：Host 侧确定性监控器 + 预测—监测—调节—复盘四环、子代理复盘模板、证据阈值与度量 |
 | [集群运维与安全部署](docs/OPERATIONS_AND_DEPLOYMENT.md) | `/admin` 管理员配置与监控、`/live` 实时大屏、两档自由组合邀请码与可信算力管理、L1 Docker/bwrap 沙箱、分布式验证池、热升级、Goldbach 题库同步与自动提交 |
 | [架构与接口](docs/ARCHITECTURE.md) | MCP 工具契约、状态机、合并器、失败缓存与验证池协议 |

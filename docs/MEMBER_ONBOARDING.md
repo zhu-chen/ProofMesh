@@ -204,7 +204,7 @@ proofmesh connect --client continue --json
 
 用自己的 `agent_id` 和实际模型信息调用 `claim_next_node` 即可跨任务开工。例如传入 `required_tags=["mathlib"]` 只接带该标签的题。返回 `dispatched=true` 时，使用响应中的 `task_id`、`node_id` 和冻结模板继续证明。返回 `dispatched=false` 表示当前没有匹配的开放节点。
 
-用控制台、`GET /api/dispatch/queue` 或 `proofmesh dispatch-queue --url "$BASE"` 查看排队情况。Planner 和 Admin 也可用 MCP 工具 `get_dispatch_queue`。基础工具中，Prover 可用 18 个，Planner 和 Admin 默认各可用 31 个（开启 `--allow-agent-approve-replan` 后各 32 个）。参与协同探索时，`tools/list` 还会按课题状态和成员权限列出探索工具。任务的 `owner_planner` 可通过 `update_task_policy` 指定 `co_planners` 共同指导和调度；跨任务转移负责人可由 Admin 处理。
+用控制台、`GET /api/dispatch/queue` 或 `proofmesh dispatch-queue --url "$BASE"` 查看排队情况。Planner 和 Admin 也可用 MCP 工具 `get_dispatch_queue`。基础工具中，Prover 可用 18 个，Planner 和 Admin 默认各可用 33 个（开启 `--allow-agent-approve-replan` 后各 34 个）。参与协同探索时，`tools/list` 还会按课题状态和成员权限列出探索工具。任务的 `owner_planner` 可通过 `update_task_policy` 指定 `co_planners` 共同指导和调度；跨任务转移负责人可由 Admin 处理。
 
 ## 参与者自我保护
 

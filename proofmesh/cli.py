@@ -482,7 +482,8 @@ def read_payload(args, resource=""):
         if task is None:
             return service.list_tasks()
         method = {"": service.get_task_overview, "merged": service.get_merged_proof,
-                  "credits": service.get_task_credits, "metacognition": service.get_metacognition_report}
+                  "credits": service.get_task_credits, "metacognition": service.get_metacognition_report,
+                  "red-team": service.run_red_team_audit}
         return method[resource](task)
 
 
@@ -639,6 +640,20 @@ def dispatch_replay(args):
     snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"))
     result = replay_dispatch(snapshot, args.task_id, args.budget)
     print_json(result)
+
+
+def red_team(args):
+    report = read_payload(args, "red-team")
+    if args.json:
+        print_json(report)
+        return
+    summary = report["summary"]
+    print(f"Red team {report['task_id']}: {summary['findings']} findings · {summary['highest_severity']}")
+    for finding in report["findings"]:
+        node = f"[{finding['node_id']}] " if finding.get("node_id") else ""
+        print(f"  {finding['severity'].upper():4} {finding['code']}: {node}{finding['detail']}")
+        if finding.get("suggested_action"):
+            print(f"       -> {finding['suggested_action']}")
 
 
 def metacognition(args):
@@ -910,7 +925,7 @@ def main(argv=None):
     for command, handler in (("status", status), ("export-merged", export_merged),
                              ("credits", credits), ("leaderboard", leaderboard), ("verifiers", verifiers),
                              ("dispatch-queue", dispatch_queue), ("live", live), ("planner-watch", planner_watch),
-                             ("metacognition", metacognition)):
+                             ("metacognition", metacognition), ("red-team", red_team)):
         p = commands.add_parser(command)
         if command == "planner-watch":
             p.add_argument("--task-id")

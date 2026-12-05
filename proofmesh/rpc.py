@@ -37,6 +37,7 @@ PROVER_TOOLS = {
     "renew_lease": "Renew the rolling lease without spending a draft attempt. Until verification starts or a nonempty checkpoint is saved, the initial deadline still applies.",
 }
 PLANNER_TOOLS = {
+    "run_red_team_audit": "Deterministically audit a stored proof tree or a proposed decomposition: statement drift, duplicate/self-similar splits, missing or unused glue, dependency cycles and stored-proof hygiene. Read-only; Lean remains the proof authority.",
     "get_metacognition_report": "Read the deterministic metacognition monitor for a task: planner predictions, same-class repeats, cross-family impasses, stale leases, replan churn and suggested actions.",
     "review_replan_proposal": "Review new child statements independently of glue. Approval with new children requires small_case and review_note; a counterexample requires rejection.",
     "set_node_routing": "Set difficulty, minimum and preferred model tier. Omitted fields are preserved.",

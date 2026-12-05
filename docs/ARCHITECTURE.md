@@ -46,7 +46,7 @@ HTTP 守护线程每 `min(30, max(1, min(lease_ttl, initial_activity_ttl) // 3))
 
 ## MCP 工具
 
-`tools/list` 向 Prover 列出下表的 18 个工具，向 Planner 和 Admin 默认列出 31 个工具（开启 `--allow-agent-approve-replan` 后开放 `review_replan_proposal`，共 32 个）。Prover 调用任一 Planner 专属工具时返回 JSON-RPC 错误 `-32003`。
+`tools/list` 向 Prover 列出下表的 18 个工具，向 Planner 和 Admin 默认列出 33 个工具（开启 `--allow-agent-approve-replan` 后开放 `review_replan_proposal`，共 34 个）。Prover 调用任一 Planner 专属工具时返回 JSON-RPC 错误 `-32003`。
 
 | 工具 | 输入与返回值 |
 | --- | --- |
@@ -86,6 +86,7 @@ Planner 可直接用 MCP 完成整个任务：
 | `get_merged_proof` | 读取合并状态、单文件 Lean 证明或拼装诊断。 |
 | `get_leaderboard` | 跨任务成员排名、模型和客户端汇总、总分及公式。 |
 | `get_task_credits` | 读取当前树的贡献计数和 Markdown 鸣谢。 |
+| `run_red_team_audit` | 确定性红队审计：冻结陈述一致性、重复/自相似拆分、缺失或未使用的胶水、依赖环与已存证明卫生；可审计拟议拆解而不写树，只读。 |
 | `get_metacognition_report` | 读取确定性元认知监控器（需 Host 以 `--metacognition` 开启，默认关闭；关闭时返回 `enabled:false`）（`detail=summary` 只返回汇总与建议动作，`full` 附带逐节点证据）：`[meta]` 预测、同族重复、跨家族卡死、过期租约、重拆次数；只含枚举与计数，不含同伴原文。 |
 
 `proof_body` 和 `glue_proof` 接受 `by ...` 等 Lean 证明项。服务构造定理声明。`statement` 是可跨行的闭合命题，需要参数时应写显式量词。子目标继承父节点导入。MCP 结果在 `result.content[0].text` 中，成功返回 JSON 文本，工具拒绝时 `isError=true`。验证结果的 `ok, guard_ok, errors, lean_error_digest, verifiable_fact, duration_ms, peak_rss_mb, backend, compiler_checked` 区分静态、编译和运行环境结果。
