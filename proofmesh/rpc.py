@@ -10,7 +10,7 @@ from functools import lru_cache
 from . import __version__
 from .attribution import canonical_member
 from .db import FAILURE_CLASSES, NOTE_KINDS, REPLAN_PROPOSAL_STATUSES, touch_presence
-from .exploration import handoff_only, research_session
+from .exploration import REPORT_CATEGORIES, handoff_only, research_session
 from .model_tiers import MODEL_TIERS, NODE_DIFFICULTIES
 from .service import ProofMeshService, agent_identifier, authenticated_as
 
@@ -60,12 +60,14 @@ RESEARCH_TOOLS = {
     "read_exploration_context": "Read the active work holder's frozen Lean template, imports and hypotheses for node_id (default: work root). Page the subtree index with next_after_node_id as after_node_id.",
     "guide_exploration_node": "Update guidance or routing inside a preauthorized subtree at the expected version.",
     "renew_exploration": "Renew an active exploration within its original deadline.",
-    "publish_exploration": "Report evidence or a handoff, cite an event, deliver to a branch, or raise a shared obstacle for decision.",
+    "publish_exploration": "Record research findings or raise an obstacle for the Planner. Use handoff to release the current lease. The task owner or an Admin can end the entire order with close_exploration.",
     "check_exploration": "Run a budgeted Lean check against the research target without claiming a proof node.",
     "submit_exploration_candidate": "Preserve an immutable candidate decomposition for review.",
     "apply_exploration_candidate": "With epoch, apply your own candidate to an open leaf under an explicit execution grant. Without epoch, manager approval requires the Host approval policy.",
 }
 RESEARCH_PLANNER = {
+    "resume_exploration": "Task owner or Admin: reopen a closed non-gateway research order or raise its total token budget. Preserves work history and requires a current target. Give a reason.",
+    "close_exploration": "Task owner or Admin: close one non-gateway research order and record the reason. Ends dispatch and pending candidate review for this order.",
     "delegate_exploration": "Delegate 1–8 alternative research directions without changing the proof tree.",
     "review_exploration_candidate": "Return the latest candidate to its original work order for revision or reject it, recording the reason.",
     "resolve_exploration": "Record a decision on a shared research obstacle.",
@@ -117,7 +119,13 @@ def tool_definition(name):
         elif key == "directions":
             schema = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 8}
         elif key == "category":
-            schema["enum"] = ["conjecture", "observation", "question", "checkpoint", "blocked", "complete", "handoff"]
+            schema["enum"] = list(REPORT_CATEGORIES)
+            schema["description"] = (
+                "conjecture: tentative idea; observation: finding or replication; question: request for input; "
+                "checkpoint: interim progress; blocked: current obstacle (use obstacle to request a decision); "
+                "complete: report a completed investigation. These six categories keep the lease active. "
+                "handoff: release the lease for candidate review or reassignment if budget and permissions allow."
+            )
         elif key == "child_specs":
             bounds = (2, 4) if name == "submit_refinement" else (0 if name in ("propose_replan", "replan_node") else 1, 8)
             schema = {"type": "array", "items": CHILD_SCHEMA, "minItems": bounds[0], "maxItems": bounds[1]}
@@ -214,7 +222,8 @@ def tool_definition(name):
                       "description": "Optional self-reported token count for contribution accounting."}
         elif key == "token_budget":
             schema = {"type": "integer", "minimum": 1, "maximum": 2**63 - 1,
-                      "description": "Advisory token cap for your agent."}
+                      "description": ("New total for the same work order, including tokens already used."
+                                      if name == "resume_exploration" else "Advisory token cap for your agent.")}
         elif key == "failure_class":
             schema["enum"] = list(FAILURE_CLASSES)
         if param.default is inspect.Parameter.empty:

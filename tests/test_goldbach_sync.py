@@ -520,6 +520,30 @@ def test_pausing_focus_preserves_planner_order_over_mcp(tmp_path, monkeypatch, t
             svc.renew_exploration(**holder)
 
 
+def test_close_exploration_leaves_gateway_orders_dispatchable(tmp_path, monkeypatch):
+    config, _ = desk(tmp_path, monkeypatch, ["L-first"])
+    with mock_service(tmp_path / "host.db") as svc:
+        sync.reconcile(svc, config)
+        with authenticated_as("planner", "operator"):
+            issued = svc.list_exploration("L-first")["orders"]
+            automatic = issued[0]
+            manual, = svc.delegate_exploration("L-first", automatic["node_id"], "operator",
+                                               ["Try induction"])["work_ids"]
+
+            with pytest.raises(PermissionError, match="gateway lifecycle"):
+                svc.close_exploration(automatic["work_id"], "operator", "Pause this direction")
+            assert svc.close_exploration(manual, "operator", "Work finished")["status"] == "CLOSED"
+            timeline = svc.list_exploration(work_id=automatic["work_id"])
+            assert timeline["orders"][0]["status"] == "OPEN"
+            assert not any(e["kind"] == "closed" for e in timeline["events"])
+
+        with svc.db.transaction() as conn:
+            sync.pause_unselected(conn, {})
+        assert sync.reconcile(svc, config)["focused"] == ["L-first"]
+        with authenticated_as("prover", "alice"):
+            assert svc.claim_next_exploration("alice")["work_id"] == automatic["work_id"]
+
+
 @pytest.mark.parametrize("pause_during_compile", [False, True])
 def test_adopt_manual_candidate_without_reactivating_focus(real_service, monkeypatch, pause_during_compile):
     svc = real_service

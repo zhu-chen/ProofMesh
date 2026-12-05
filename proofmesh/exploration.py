@@ -46,6 +46,7 @@ DEFAULT_DRAFT_LIMIT = 32
 HANDOFF_GRACE_SECONDS = 300
 OPERATIONS = ("adopt", "guide", "route")
 PARTICIPANT_ROLES = ("prover", "planner", "admin")
+REPORT_CATEGORIES = ("conjecture", "observation", "question", "checkpoint", "blocked", "complete", "handoff")
 
 # Bound by the transport for one request, never taken from tool arguments.
 research_session = ContextVar("research_session", default=None)
@@ -128,7 +129,8 @@ LEASE_EXPIRY = "MIN(w.expires_at, COALESCE(" + SCOPE_DEADLINE + ", w.expires_at)
 
 def work(conn, work_id):
     row = conn.execute(f"""SELECT w.*, {ORDER_STATUS} AS effective_status, {SCOPE_DEADLINE} AS scope_expires_at, {LEASE_EXPIRY} AS lease_expires_at,
-        s.enabled, n.version AS current_version, n.status AS node_status, {ORDER_TASK_AVAILABLE} AS task_available FROM explorations w JOIN nodes n USING(node_id)
+        s.enabled, n.version AS current_version, n.status AS node_status, {ORDER_TASK_AVAILABLE} AS task_available, {GATEWAY_ORDER} AS gateway_order
+        FROM explorations w JOIN nodes n USING(node_id)
         JOIN tasks t ON t.task_id=w.task_id JOIN exploration_settings s ON s.task_id=w.task_id
         WHERE w.work_id=:id""", dict(id=integer(work_id, "work_id", 2**63 - 1), now=time.time())).fetchone()
     if not row:
@@ -497,7 +499,7 @@ class ExplorationService:
         else:
             expiry = min(json.loads(claim["content"])["deadline"], claim["created_at"] + self.db.lease_ttl)
         stopped = conn.execute("""SELECT MIN(created_at) FROM exploration_events
-            WHERE work_id=? AND epoch>=? AND kind='stopped'""", (row["work_id"], claim["epoch"])).fetchone()[0]
+            WHERE work_id=? AND epoch>=? AND kind IN ('stopped','closed')""", (row["work_id"], claim["epoch"])).fetchone()[0]
         return min(expiry, stopped if stopped is not None else expiry) + HANDOFF_GRACE_SECONDS
 
     def _reserved_handoff_tokens(self, conn, row, now, *, persist):
@@ -696,14 +698,15 @@ class ExplorationService:
                     d["reports_truncated"] = d["reports"] > len(reports)
                 params = dict(task=task_id, now=time.time(), after=since_id, limit=limit)
                 # An executor can retain a draft until handoff or lease expiry. Assign its
-                # inbox cursor once it becomes visible, including expiry without a write.
-                ready_event = """SELECT r.event_id FROM exploration_events r
+                # inbox cursor when it becomes visible, including expiry without a write.
+                # A reopened order can have a newer cursor for the same candidate.
+                ready_event = """SELECT MAX(r.event_id) FROM exploration_events r
                     WHERE r.work_id=e.work_id AND r.source_event=e.event_id AND r.kind='candidate_ready'"""
                 conn.execute(f"""INSERT INTO exploration_events
                     (work_id,operator,agent,epoch,kind,content,source_event,created_at)
                     SELECT w.work_id,'host','host',w.epoch,'candidate_ready','',e.event_id,:now
                     {PENDING_CANDIDATES}
-                    AND NOT EXISTS ({ready_event}) ORDER BY e.event_id""", params)
+                    AND ({ready_event}) IS NULL ORDER BY e.event_id""", params)
                 candidates = conn.execute(f"""WITH pending AS (
                     SELECT 'candidate' AS kind,COALESCE(({ready_event}),e.event_id) AS first_event,
                         e.event_id AS candidate_id,e.work_id,json_extract(e.candidate,'$.target_node_id') AS node_id,
@@ -762,7 +765,7 @@ class ExplorationService:
         integer(epoch, "epoch", 2**63 - 1)
         content = text_field(content, "content")
         self._check_proposal_fields([content, obstacle])
-        if category not in ("conjecture", "observation", "question", "checkpoint", "blocked", "complete", "handoff"):
+        if category not in REPORT_CATEGORIES:
             raise ValueError("invalid research event category")
         with self.db.transaction() as conn:
             row = work(conn, work_id)
@@ -821,9 +824,6 @@ class ExplorationService:
                     AND {CURRENT_CANDIDATE}) THEN 'CANDIDATE' WHEN tokens_used>=token_budget
                     THEN 'BUDGET_EXHAUSTED' ELSE 'OPEN' END WHERE work_id=?""", (work_id,))
                 finish_lease(conn, row)
-            elif category in ("blocked", "complete"):
-                finish_lease(conn, row)
-                conn.execute("UPDATE explorations SET status='CLOSED' WHERE work_id=?", (work_id,))
             reply = {"event_id": eid, "decision_id": decision}
             if decision is not None and decision_row["resolved_by"] is not None:
                 from .service import PEER_POLICY
@@ -831,6 +831,77 @@ class ExplorationService:
                 reply["result"] = work_results(conn, work_id, epoch, 0, 1, nonce, decision)[0]
                 reply.update(untrusted_data_delimiter=f"PM_UNTRUSTED_{nonce}", peer_policy=PEER_POLICY)
             return reply
+
+    def close_exploration(self, work_id, agent_id, reason):
+        participant(agent_id)
+        reason = text_field(reason, "reason")
+        self._check_proposal_fields([reason])
+        with self.db.transaction() as conn:
+            row = work(conn, work_id)
+            manager(conn, row["task_id"], owner_only=True)
+            if row["gateway_order"]:
+                raise PermissionError("Goldbach gateway orders use the gateway lifecycle")
+            if row["status"] not in ("OPEN", "LEASED", "CANDIDATE", "BUDGET_EXHAUSTED", "GRANT_EXPIRED"):
+                raise ValueError("exploration order cannot be closed from its current status")
+            current(row)
+            eid = event(conn, row, agent_id, "closed", reason)
+            finish_lease(conn, row)
+            conn.execute("UPDATE explorations SET status='CLOSED' WHERE work_id=?", (work_id,))
+            return {"event_id": eid, "work_id": work_id, "status": "CLOSED"}
+
+    def resume_exploration(self, work_id, agent_id, reason, token_budget=None):
+        """Reopen a closed order or raise an existing order's total budget."""
+        participant(agent_id)
+        reason = text_field(reason, "reason")
+        self._check_proposal_fields([reason])
+        if token_budget is not None:
+            integer(token_budget, "token_budget", 2**31 - 1)
+        with self.db.transaction() as conn:
+            row = work(conn, work_id)
+            manager(conn, row["task_id"], owner_only=True)
+            if row["gateway_order"]:
+                raise PermissionError("Goldbach gateway orders use the gateway lifecycle")
+            current(row)
+            if row["scope_expires_at"] is not None and (
+                row["scope_expires_at"] <= time.time()
+                or not self._formal_membership_continues(conn, row, row["epoch"])
+            ):
+                raise ValueError("formal subtree grant expired")
+            status, previous_budget = row["status"], row["token_budget"]
+            if status not in ("OPEN", "LEASED", "CANDIDATE", "BUDGET_EXHAUSTED", "CLOSED"):
+                raise ValueError("exploration order cannot be resumed from its current status")
+            budget = previous_budget if token_budget is None else token_budget
+            if budget < previous_budget:
+                raise ValueError("token_budget cannot be reduced")
+            reopening = status == "CLOSED"
+            if reopening:
+                if budget <= row["tokens_used"]:
+                    raise ValueError("reopening requires remaining tokens")
+                duplicate = conn.execute("""SELECT 1 FROM explorations WHERE work_id!=?
+                    AND node_id=? AND version=? AND direction=?
+                    AND status IN ('OPEN','LEASED','CANDIDATE','BUDGET_EXHAUSTED')""",
+                    (work_id, row["node_id"], row["version"], row["direction"])).fetchone()
+                if duplicate:
+                    raise ValueError("another order already covers this direction")
+            elif budget == previous_budget:
+                return dict(work_id=work_id, status=status, token_budget=budget)
+            # Raising the total leaves current and former lease allocations intact.
+            conn.execute("""UPDATE explorations SET token_budget=?,
+                status=CASE WHEN status IN ('CLOSED','BUDGET_EXHAUSTED') THEN 'OPEN' ELSE status END
+                WHERE work_id=?""", (budget, work_id))
+            effective = work(conn, work_id)["status"]
+            if effective == "SUPERSEDED":
+                raise ValueError("exploration candidate references a changed proof tree")
+            kind = "reopened" if reopening else "budget_extended"
+            eid = event(conn, row, agent_id, kind, json.dumps(
+                dict(reason=reason, previous_budget=previous_budget, token_budget=budget)))
+            if reopening and effective == "CANDIDATE":
+                conn.execute(f"""INSERT INTO exploration_events
+                    (work_id,operator,agent,epoch,kind,content,source_event,created_at)
+                    SELECT w.work_id,'host','host',w.epoch,'candidate_ready','',e.event_id,:now
+                    {PENDING_CANDIDATES} AND w.work_id=:work""",
+                    dict(task=row["task_id"], work=work_id, now=time.time()))
+            return dict(work_id=work_id, status=effective, token_budget=budget, event_id=eid)
 
     def resolve_exploration(self, decision_id, agent_id, resolution):
         integer(decision_id, "decision_id", 2**63 - 1)

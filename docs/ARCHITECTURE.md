@@ -307,7 +307,9 @@ MCP 工具指纹取角色可见工具按名称排序后的规范 JSON，以 SHA-
 | `delegate_exploration` | 在目标节点当前版本上发出 1–8 条方向。可按 `assigned_to` 指派成员，用 `operations` 逐项授权 `adopt`、`guide`、`route`。课题负责人或 Admin 可发出正式操作授权，限于指定子树、有效租约和从委派时起计算的授权期限。 |
 | `list_exploration` | 不带参数列出开启的课题，任务管理者还能看到有遗留障碍待决的课题。按 `task_id` 读取工单和事件，按 `work_id` 读取单工单时间线、定向消息、完整候选及裁决 `results`。每页默认 30 条，上限 100 条。工单用 `after_work_id` 翻页。事件和裁决各自使用 `since_id`，分别传入上一页的最后一个 `event_id` 或 `delivery_event`。 |
 | `claim_exploration`、`renew_exploration` | 操作者以自己的 `agent_id` 领取工单，可下调 `available_minutes` 和 `token_budget`。后续写入绑定工单、该实例与返回的 `epoch`。 |
-| `publish_exploration` | 记录发现、交接或结案。用 `target_work` 定向投递，`source_event` 保留来源，`obstacle` 将同目标版本、同障碍的求助归入一项裁决。迟报已裁决的障碍会随回执收到原裁决 `result`。可用 `tokens_used` 申报本次增加的用量。 |
+| `publish_exploration` | 记录发现、卡点或交接。`blocked` 和 `complete` 记录报告并计入申报用量，保留当前租约。用 `handoff` 释放本轮租约。用 `target_work` 定向投递，`source_event` 保留来源，`obstacle` 将同目标版本、同障碍的求助归入一项裁决。迟报已裁决的障碍会随回执收到原裁决 `result`。可用 `tokens_used` 申报本次增加的用量。 |
+| `resume_exploration` | 课题负责人或 Admin 填写 `reason`，重开当前版本的工单或追加总预算，保留已有报告、候选、指派和用量。重开后，恢复待审的候选保留原 ID，并以新游标进入待决收件箱。 |
+| `close_exploration` | 课题负责人或 Admin 填写 `reason`，关闭单张普通工单。停止派发和候选评审，保留已有报告、稿件和用量。Goldbach 网关工单由焦点策略管理。 |
 | `check_exploration` | 在冻结目标上消耗一次验证配额。严格 Lean 编译通过的证据可标记为 `lean_verified`，引用保留原回执。 |
 | `submit_exploration_candidate`、`apply_exploration_candidate` | 候选保存作者、拆解、胶水与目标版本。默认由具名 Admin 在工作台展开候选，审阅后采用。显式获 `adopt` 授权的 Researcher 可携 `epoch` 在授权范围内执行自己本轮的开放叶候选。采用含非空 `min_tier` 的新子节点还需课题管理权限，Host 在编译前和最终写回时检查该权限。候选经严格 Lean 胶水检查后原子写入。 |
 | `review_exploration_candidate` | 负责人或 Admin 按 `work_id`、`candidate_id` 审阅当前稿，并填写 `review_note`。`action="return"` 退回原工单，`action="reject"` 将工单归档为 `REJECTED`。stdio 调用次数或时间预算耗尽后，候选评审会被拒绝，仍可用 `publish_exploration` 提交最终交接。时间线保留历次稿件、退回理由和 Lean 核验诊断。 |
@@ -316,7 +318,7 @@ MCP 工具指纹取角色可见工具按名称排序后的规范 JSON，以 SHA-
 
 普通候选进入同一待决收件箱。候选条目标记 `kind="candidate"`，包含作者、理由、`work_id` 和 `candidate_id`，与障碍条目共用 `first_event` 分页游标。持有采用权限的执行者交接或租约到期后，收件箱首次读到待审稿时为它分配新的游标，`candidate_id` 仍指向原稿。负责人手动退回后，研究者在原工单重新认领并按新 `epoch` 提交修订稿。Host 在胶水编译前和写入正式树前检查候选是否仍为当前稿。已退回、驳回或被新稿替代的版本只供查阅。关闭协同探索会归档待审候选，历史障碍仍可裁决。
 
-交接或租约到期后，累计用量达到工单上限的工单显示 `BUDGET_EXHAUSTED`。退回候选沿用原工单预算。正式操作授权届满的开放工单显示 `GRANT_EXPIRED`。继续同一方向时，Planner 可用 `delegate_exploration` 显式发出新一轮工单，重新指定预算与授权；重复委派仍在进行的相同方向返回原工单。
+交接或租约到期后，累计用量达到工单上限的工单显示 `BUDGET_EXHAUSTED`。退回候选沿用原工单预算。正式操作授权届满的开放工单显示 `GRANT_EXPIRED`。继续同一方向时，课题负责人或 Admin 可用 `resume_exploration` 追加总预算。需要重新授予正式操作权限时，Planner 用 `delegate_exploration` 发出新工单。重复委派仍在进行的相同方向返回原工单。
 
 HTTP 工作台通过 `GET /api/tasks/<task_id>/explorations` 查询相同的列表与游标，通过 `POST /api/admin/explorations/<work_id>/candidates/<candidate_id>/adopt`（JSON 空对象）提交人工采用。课题负责人可通过 `POST /api/explorations/<work_id>/candidates/<candidate_id>/adopt` 或无 `epoch` 的 MCP 采用候选，两者均遵循在线探索候选采用策略。选择无需审批后，已有 `adopt` 授权的工单仍由执行者提交候选后显式采用；其余工单的新候选自动执行原有的版本检查和 Lean 核验。已提交的候选继续由有权限的人员处理。自动采用的胶水或独立子节点模板未通过核验时，回执包含 `candidate_id` 和 `adoption_error`，作者可在有效租约内提交修订。被替换、过期、或会移除既有分支的候选需遵循现有正式树的重拆审批流程。工单创建、归档及普通发现均不会新增合并义务。
 

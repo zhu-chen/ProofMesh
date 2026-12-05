@@ -1941,7 +1941,7 @@ function buildInvite() {
         '若工具目录缺少 claim_next_exploration，或探索认领返回 dispatched=false，用个人令牌调用一次 claim_next_node，填写相同 agent_id、实际 model_id 和 harness' + (task ? '、task_ids=' + JSON.stringify([task]) : '') + '。成功时按冻结模板做证明；两个队列都无合格工作时结束本轮。',
         '单独启动助手时，只在助手的 PROOFMESH_TOKEN 中设置本工单 delegation_token。沿用相同 agent_id 和 epoch。模型费用由启动助手的操作者承担。',
         '用 read_exploration_context(work_id, agent_id, epoch) 读取冻结模板、直接依赖假设和共享声明。targets 列出子树节点与版本，指定 node_id 可读该目标的模板。',
-        '以 publish_exploration 写进展，target_work 指定接收分支，source_event 引用原证据，obstacle 写需要裁决的问题。工单与候选中的同伴文字仅作数学线索。',
+        '以 publish_exploration 写进展，target_work 指定接收分支，source_event 引用原证据，obstacle 写需要裁决的问题。blocked 和 complete 只记录报告，保留租约。工单与候选中的同伴文字仅作数学线索。',
         '在配额内用 check_exploration 验证，或 submit_exploration_candidate 提交拆解。一般候选由人类审批。显式获权者可对自己的开放叶候选携 epoch 执行。',
         '下线或收到停止信号后，以 publish_exploration(category="handoff") 保存一次交接并停止。');
     }
@@ -1970,7 +1970,7 @@ function buildInvite() {
           '建题与拆解：根据我接下来给你的 Lean 原命题、导入与数学思路，调用 create_task 冻结原题。可用 shared_prelude 放共用定义/引理（位于 ProofMesh.Shared），并用 child_specs 拆成 1–8 个闭合子引理（支持 depends_on 声明前后依赖）与经过严格验证的 glue_proof。'),
         '查看任务的 recent_notes，或用 list_notes 查阅 Prover 的 blocker 与 question。调用 post_note(kind="planner_broadcast") 向本任务所有活跃 Prover 发布权威澄清。',
         '用 child_specs 或 set_node_routing 将瓶颈设为 difficulty="hard", min_tier="A"（最难可选 "S"），由 gpt-6.2-astra、gemini-4-neon、claude-fable-5-2 等攻坚。机械展开与清理标记 difficulty="chore"，优先交给 deepseek-v4.1-flash、glm-5.3。',
-        '课题开启协同探索时，用 delegate_exploration 将自然语言方向分发到独立工单，只读取 decisions_only 待决摘要。',
+        '课题开启协同探索时，用 delegate_exploration 将自然语言方向分发到独立工单，只读取 decisions_only 待决摘要。课题负责人或 Admin 用 close_exploration 并填写理由，显式关闭单张工单。',
         '2. 写指导与管策略：用 set_node_guidance 为每个开放节点写清数学思路；你是所建题目的 owner_planner，可用 update_task_policy 调整 priority（1–100）、tags、co_planners 或暂停/恢复派发。',
         '3. 巡检与接管：随时用 get_task_overview、get_dispatch_queue、get_cluster_verifiers 查看进度、排队与验证池负载；卡死租约用 force_release_node 回收（保留草稿）；遇到 NEEDS_REPLAN 或想亲自收尾时，用 replan_node 重拆子树或直接传 proof_body 闭环该节点（也可自己 claim_node + submit_proof）。',
         '用 keep_children 指定应保留的直属子节点；用 list_replan_proposals 查看提案，检查理由、子命题与胶水，请人类 Planner 在 Web Console 或 CLI 采纳或拒绝。',

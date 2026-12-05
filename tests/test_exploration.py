@@ -725,24 +725,71 @@ def test_co_planner_delegation_and_owner_decisions(tmp_path):
 
 
 @pytest.mark.parametrize("category", ["blocked", "complete"])
+@pytest.mark.parametrize("tokens_used, released_status", [(4, "OPEN"), (20, "BUDGET_EXHAUSTED")])
+def test_report_preserves_lease_until_handoff(tmp_path, category, tokens_used, released_status):
+    with mock_service(tmp_path / "report.db") as svc:
+        setup_task(svc)
+        wid, = orders(svc, ["Estimate"], token_budget=20)
+        lease = claim(svc, "alice", wid)
+        with authenticated_as("prover", "alice"):
+            published = svc.publish_exploration(wid, "alice:agent", lease["epoch"], "Investigation result",
+                                                category=category, tokens_used=tokens_used)
+            timeline = svc.list_exploration(work_id=wid)
+            order, = timeline["orders"]
+            assert order["status"] == "LEASED"
+            assert order["tokens_used"] == tokens_used
+            assert any(e["event_id"] == published["event_id"] and e["kind"] == category
+                       for e in timeline["events"])
+            svc.publish_exploration(wid, "alice:agent", lease["epoch"], "Next steps", category="handoff")
+            order, = svc.list_exploration(work_id=wid)["orders"]
+            assert order["status"] == released_status
+        if released_status == "OPEN":
+            assert claim(svc, "bob", wid)["epoch"] == lease["epoch"] + 1
+
+
 @pytest.mark.parametrize("elapsed", [299, 300])
-def test_closed_order_final_handoff_deadline(tmp_path, monkeypatch, category, elapsed):
+def test_closed_order_final_handoff_deadline(tmp_path, monkeypatch, elapsed):
     now = 1000000
     monkeypatch.setattr("time.time", lambda: now)
     with mock_service(tmp_path / "closed.db", lease_ttl=1500) as svc:
         setup_task(svc)
         wid, = orders(svc, ["Estimate"])
         lease = claim(svc, "alice", wid)
+        with authenticated_as("planner", "lead"):
+            closed = svc.close_exploration(wid, "lead:main", "Direction resolved elsewhere")
+            assert closed["status"] == "CLOSED"
         with authenticated_as("prover", "alice"):
-            svc.publish_exploration(wid, "alice:agent", lease["epoch"], "Closing", category=category)
             now += elapsed
             if elapsed < 300:
                 svc.publish_exploration(wid, "alice:agent", lease["epoch"], "Final", category="handoff", tokens_used=12)
             else:
                 with pytest.raises(PermissionError, match="handoff window expired"):
                     svc.publish_exploration(wid, "alice:agent", lease["epoch"], "Final", category="handoff", tokens_used=12)
-            order, = svc.list_exploration(work_id=wid)["orders"]
+            timeline = svc.list_exploration(work_id=wid)
+            order, = timeline["orders"]
+            assert order["status"] == "CLOSED"
             assert order["tokens_used"] == (12 if elapsed < 300 else 0)
+            assert any(e["event_id"] == closed["event_id"] and e["kind"] == "closed" and e["operator"] == "lead"
+                       for e in timeline["events"])
+
+
+def test_close_exploration_rpc_requires_task_owner_or_admin(tmp_path):
+    keys, tokens = roster(lead="planner", other="planner", operator="admin", alice="prover")
+    with mock_service(tmp_path / "close-rpc.db") as svc, team_server(svc, tokens) as base:
+        setup_task(svc)
+        first, second = orders(svc, ["Try parity", "Try bounds"])
+        lease = success(base, keys["alice"], "claim_exploration", work_id=first, agent_id="alice:agent")
+        for member, key in (("other", keys["other"]), ("alice", keys["alice"]),
+                            ("alice", lease["delegation_token"])):
+            denied = call(base, key, "close_exploration", work_id=first, agent_id=member, reason="Stop")
+            assert denied["error"]["code"] == -32003
+
+        for work_id, member in ((first, "lead"), (second, "operator")):
+            closed = success(base, keys[member], "close_exploration", work_id=work_id,
+                             agent_id=member, reason="Direction resolved")
+            assert closed["status"] == "CLOSED"
+            rejected = call(base, keys["alice"], "claim_exploration", work_id=work_id, agent_id="alice:agent")
+            assert rejected["result"]["isError"]
 
 
 def test_checked_candidate_auto_adoption(real_service):
@@ -866,3 +913,76 @@ def test_auto_adoption_returns_invalid_child_template(real_service):
         assert not svc.list_exploration("toy", decisions_only=True)["decisions"]
     root, = svc.get_task_overview("toy")["nodes"]
     assert root["version"] == 1 and root["status"] == "OPEN"
+
+
+def test_resume_exploration_keeps_assignment_history_and_lease_budget(tmp_path):
+    keys, tokens = roster(lead="planner", other="planner", worker="prover")
+    with mock_service(tmp_path / "resume.db") as svc, team_server(svc, tokens) as base:
+        setup_task(svc)
+        wid, = orders(svc, ["Try induction"], assigned_to="worker", token_budget=100)
+        held = success(base, keys["worker"], "claim_exploration", work_id=wid, agent_id="worker")
+        success(base, held["delegation_token"], "publish_exploration", work_id=wid, agent_id="worker",
+                epoch=held["epoch"], content="Partial result", category="observation", tokens_used=70)
+        success(base, keys["lead"], "close_exploration", work_id=wid, agent_id="lead", reason="First review")
+        for member, credential in (("other", keys["other"]), ("worker", keys["worker"]),
+                                   ("worker", held["delegation_token"])):
+            assert call(base, credential, "resume_exploration", work_id=wid, agent_id=member,
+                        reason="Continue", token_budget=150)["error"]["code"] == -32003
+
+        def resume(budget):
+            return success(base, keys["lead"], "resume_exploration", work_id=wid, agent_id="lead",
+                           reason="Continue this route", token_budget=budget)
+
+        assert resume(150)["status"] == "OPEN"
+        new = success(base, keys["worker"], "claim_exploration", work_id=wid, agent_id="worker")
+        # The former lease retains its unreported 30 tokens through final handoff.
+        assert new["epoch"] > held["epoch"] and new["token_budget"] == 50
+        assert resume(200)["status"] == "LEASED"
+        assert "event_id" not in resume(200)
+        success(base, new["delegation_token"], "publish_exploration", work_id=wid, agent_id="worker",
+                epoch=new["epoch"], content="Needs a sharper bound", category="handoff", tokens_used=50)
+        timeline = success(base, keys["lead"], "list_exploration", work_id=wid)
+        order, = timeline["orders"]
+        assert (order["status"], order["assigned_to"], order["tokens_used"], order["token_budget"]) == (
+            "OPEN", "worker", 120, 200)
+        assert {"observation", "closed", "reopened", "budget_extended"} <= {e["kind"] for e in timeline["events"]}
+
+
+def test_resume_exhausted_exploration_and_fence_stale_target(tmp_path):
+    with mock_service(tmp_path / "resume-spent.db") as svc:
+        setup_task(svc)
+        wid, = orders(svc, ["Try a smaller bound"], token_budget=100)
+        held = claim(svc, "worker", wid)
+        with authenticated_as("prover", "worker"):
+            svc.publish_exploration(wid, "worker:agent", held["epoch"], "Continue here",
+                                    category="handoff", tokens_used=100)
+        with authenticated_as("planner", "lead"):
+            assert svc.resume_exploration(wid, "lead:main", "Continue", token_budget=140)["status"] == "OPEN"
+        assert claim(svc, "worker", wid)["token_budget"] == 40
+        with authenticated_as("planner", "lead"):
+            svc.close_exploration(wid, "lead:main", "Switch targets")
+            svc.replan_node("toyRoot")
+            with pytest.raises(ValueError, match="target changed"):
+                svc.resume_exploration(wid, "lead:main", "Retry old order")
+
+
+def test_reopen_preserves_current_candidate(tmp_path):
+    with mock_service(tmp_path / "resume-candidate.db") as svc:
+        setup_task(svc)
+        wid, = orders(svc, ["Prove a smaller lemma"])
+        cid = candidate(svc, "worker", wid, "child")
+        with authenticated_as("planner", "lead"):
+            first, = svc.list_exploration("toy", decisions_only=True)["decisions"]
+            assert first["candidate_id"] == cid
+            cursor = first["first_event"]
+            for _ in range(2):
+                svc.close_exploration(wid, "lead:main", "Review another route")
+                assert not svc.list_exploration("toy", decisions_only=True)["decisions"]
+                assert svc.resume_exploration(wid, "lead:main", "Resume review")["status"] == "CANDIDATE"
+                restored, = svc.list_exploration("toy", decisions_only=True, since_id=cursor)["decisions"]
+                assert restored["candidate_id"] == cid
+                assert restored["first_event"] > cursor
+                visible, = svc.list_exploration("toy", decisions_only=True)["decisions"]
+                assert (visible["candidate_id"], visible["first_event"]) == (cid, restored["first_event"])
+                cursor = restored["first_event"]
+                assert not svc.list_exploration("toy", decisions_only=True, since_id=cursor)["decisions"]

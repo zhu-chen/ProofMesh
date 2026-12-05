@@ -58,6 +58,8 @@ def test_one_decision_reaches_closed_and_late_reporting_branches(tmp_path):
         assert late["result"]["resolved_by"] == "lead" and "alternate bound" in late["result"]["resolution"]
 
         for wid in (a, b, c):
+            success(base, keys["lead"], "close_exploration", work_id=wid, agent_id="lead:main",
+                    reason="Shared obstacle resolved")
             scoped, args = leases[wid]
             assert discover(base, scoped)[0] == {"list_exploration", "publish_exploration"}
             reply = success(base, scoped, "list_exploration", work_id=wid, since_id=first["event_id"])
@@ -159,6 +161,9 @@ def test_reclaimed_order_returns_only_decisions_reported_by_each_lease(tmp_path)
             token = lease["delegation_token"]
             report = success(base, token, "publish_exploration", agent_id=agent, work_id=wid, epoch=lease["epoch"],
                              category=category, content=member, obstacle=member + "'s question")
+            if category == "blocked":
+                success(base, token, "publish_exploration", agent_id=agent, work_id=wid, epoch=lease["epoch"],
+                        category="handoff", content="End shift")
             sessions.append((token, report["decision_id"]))
         for _, decision in sessions:
             success(base, keys["lead"], "resolve_exploration", agent_id="lead:main",
