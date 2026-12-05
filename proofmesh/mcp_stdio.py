@@ -2,6 +2,7 @@
 
 import argparse
 from http.client import IncompleteRead
+import hashlib
 import json
 import math
 import os
@@ -18,6 +19,11 @@ from .db import ProofMeshDB
 from .import_gap import NoRedirect
 from .rpc import HOST_UPGRADE_MESSAGE, dispatch, error
 from .service import ProofMeshService
+from .usage_adapters import (ADAPTERS, REPORTING_TOOLS, TOKEN_ARGUMENTS, cached_arguments,
+                             claim_from_response, claim_identity, confirm_submission,
+                             default_state_path, discard_submission, is_confirmed, load_state,
+                             make_adapter, merge_latest_state, prepare_arguments, remember_submission,
+                             save_state, select_latest_snapshot, submission_identity, submission_keys)
 from .verifier import Verifier
 
 BUDGETED_TOOLS = ("claim_next_node", "claim_node", "renew_lease", "verify_draft", "submit_proof", "submit_refinement",
@@ -28,6 +34,32 @@ BUDGETED_TOOLS = ("claim_next_node", "claim_node", "renew_lease", "verify_draft"
 FINAL_HANDOFF_FIELDS = {"work_id", "agent_id", "epoch", "content", "category", "tokens_used"}
 BUDGET_MESSAGE = "Local participant budget exceeded; call save_checkpoint(release=True) or report_failure and stop"
 RESEARCH_BUDGET_MESSAGE = "Local participant budget exceeded; publish a final exploration handoff and stop"
+
+
+def _response_ok(response):
+    if not isinstance(response, dict) or response.get("error") is not None:
+        return False
+    result = response.get("result")
+    return not (isinstance(result, dict) and result.get("isError") is True)
+
+
+def _known_error(response):
+    """True when the Host definitely rejected the request before committing it."""
+    if not isinstance(response, dict):
+        return False
+    if response.get("error") is not None:
+        return True
+    result = response.get("result")
+    return isinstance(result, dict) and result.get("isError") is True
+
+
+def _claim_matches_arguments(claim, arguments):
+    if claim is None or not isinstance(arguments, dict):
+        return False
+    if arguments.get("node_id") != claim.node_id:
+        return False
+    epoch = arguments.get("lease_epoch")
+    return epoch is None or (type(epoch) is int and epoch == claim.lease_epoch)
 
 
 def remote(url, token, message):
@@ -104,6 +136,12 @@ def main():
                         help="environment variable holding the member token")
     parser.add_argument("--token-file", type=Path,
                         help="read the member token from a private file instead of the environment")
+    parser.add_argument("--usage-adapter", choices=sorted(ADAPTERS),
+                        help="read exact token usage from a local harness log and inject it into reporting tools")
+    parser.add_argument("--usage-state", type=Path,
+                        help="private deduplication ledger for --usage-adapter (default: ~/.proofmesh-usage-state.json)")
+    parser.add_argument("--usage-session",
+                        help="bind the adapter to one harness session id (WorkBuddy: sessionId)")
     parser.add_argument("--agent-slot", type=int, help="attach this client to an enabled Prover slot")
     parser.add_argument("--verifier-backend", choices=("lean", "mock"))
     parser.add_argument("--max-minutes", type=float, default=os.getenv("PROOFMESH_MAX_MINUTES"))
@@ -125,6 +163,14 @@ def main():
     started = time.monotonic()
     calls = 0
     last_tools_hash = None
+    usage_adapter = make_adapter(args.usage_adapter, session_id=args.usage_session) if args.usage_adapter else None
+    usage_state_path = (args.usage_state or default_state_path()) if usage_adapter else None
+    usage_state = load_state(usage_state_path) if usage_adapter else None
+    usage_claim = None
+    usage_manual_claims = set()
+    usage_unrecovered_claims = set()
+    usage_target = args.db if args.db else args.url
+    usage_namespace = hashlib.sha256(str(usage_target).encode("utf-8")).hexdigest()[:12]
     db = ProofMeshDB(args.db) if args.db else None
     lifecycle = ExitStack()
     try:
@@ -142,6 +188,19 @@ def main():
                                        import_signature_index=os.getenv("PROOFMESH_IMPORT_SIGNATURE_INDEX"))
         for line in sys.stdin.buffer:
             notify = False
+            tool_name = None
+            tool_arguments = None
+            base_arguments = None
+            usage_key = None
+            pending_usage = None
+            tokens_supplied = False
+            tokens_numeric = False
+            snapshot_preexisting = False
+            snapshot_created = False
+            snapshot_version = None
+            discarded_submission = None
+            manual_added = False
+            tools_hash = None
             try:
                 message = json.loads(line)
             except (ValueError, RecursionError):
@@ -152,29 +211,168 @@ def main():
                     tool_call = isinstance(message, dict) and message.get("method") == "tools/call"
                     if tool_call:
                         params = message.get("params")
+                        if isinstance(params, dict):
+                            tool_name = params.get("name")
+                            tool_arguments = params.get("arguments")
+                            base_arguments = tool_arguments
                         capped = ((args.max_calls is not None and calls >= args.max_calls)
                                   or (args.max_minutes is not None and time.monotonic() - started >= args.max_minutes * 60))
                         calls += 1
                         if capped and isinstance(params, dict):
-                            name = params.get("name")
-                            arguments = params.get("arguments")
-                            handoff = (isinstance(arguments, dict) and arguments.get("category") == "handoff"
-                                       and FINAL_HANDOFF_FIELDS.issuperset(arguments))
-                            blocked = name in BUDGETED_TOOLS or (name == "publish_exploration" and not handoff)
+                            handoff = (isinstance(tool_arguments, dict) and tool_arguments.get("category") == "handoff"
+                                       and FINAL_HANDOFF_FIELDS.issuperset(tool_arguments))
+                            blocked = (isinstance(tool_name, str) and tool_name in BUDGETED_TOOLS) or (tool_name == "publish_exploration" and not handoff)
                     if blocked:
-                        budget_message = RESEARCH_BUDGET_MESSAGE if "exploration" in name else BUDGET_MESSAGE
+                        budget_message = RESEARCH_BUDGET_MESSAGE if "exploration" in tool_name else BUDGET_MESSAGE
                         response = error(message["id"], -32010, budget_message) if "id" in message else None
-                    elif service:
-                        response = dispatch(service, message, allow_agent_approve_replan=args.allow_agent_approve_replan)
                     else:
-                        response, meta = remote(args.url, args.token, message)
-                        if tool_call and meta.get("upgrade_refused"):
-                            calls -= 1
-                        tools_hash = meta["tools_hash"]
+                        if (usage_adapter and isinstance(tool_name, str)
+                                and tool_name in REPORTING_TOOLS and isinstance(tool_arguments, dict)):
+                            tokens_supplied = any(name in tool_arguments for name in TOKEN_ARGUMENTS)
+                            tokens_numeric = any(type(tool_arguments.get(name)) is int
+                                                 for name in TOKEN_ARGUMENTS)
+                            raw_usage_key = submission_identity(tool_name, tool_arguments)
+                            usage_key = f"{usage_namespace}:{raw_usage_key}" if raw_usage_key else None
+                            if usage_key:
+                                # A sibling proxy may have persisted the first attempt
+                                # after this process started; consult the disk first.
+                                merge_latest_state(usage_state, usage_state_path)
+                            cached = cached_arguments(usage_state, usage_key) if usage_key else None
+                            snapshot_preexisting = bool(usage_key and usage_key in usage_state.get("submissions", {}))
+                            if tokens_supplied:
+                                # The model/sidecar supplied token fields; never overwrite them.
+                                pass
+                            elif usage_key and usage_key in usage_state.get("submissions", {}):
+                                # A retry of an already-forwarded submission must carry exactly the
+                                # same token fields (including none) so the Host can match its receipt.
+                                updated = {**tool_arguments, **(cached or {})}
+                                message = {**message, "params": {**params, "arguments": updated}}
+                                tool_arguments = updated
+                            elif (usage_claim is not None
+                                  and claim_identity(usage_claim) not in usage_manual_claims
+                                  and claim_identity(usage_claim) not in usage_unrecovered_claims
+                                  and not (tool_name == "save_checkpoint" and tool_arguments.get("release") is not True)):
+                                # A non-releasing checkpoint has no Host receipt, so a lost response
+                                # followed by a retry would record the same usage twice. Leave it to
+                                # the prompt/manual reporting path instead of auto-injecting.
+                                try:
+                                    injected, delta = prepare_arguments(
+                                        usage_adapter, usage_claim, tool_arguments, usage_state["seen"])
+                                except (OSError, ValueError) as exc:
+                                    print(f"Usage adapter error: {exc}", file=sys.stderr)
+                                else:
+                                    if injected is not None:
+                                        message = {**message, "params": {**params, "arguments": injected}}
+                                        tool_arguments = injected
+                                        pending_usage = delta
+                        if usage_adapter and usage_key and tool_name in REPORTING_TOOLS and isinstance(tool_arguments, dict):
+                            # Fix the exact fields before forwarding: a truncated HTTP response
+                            # must not let a retry compute a different payload for the same receipt.
+                            # Never overwrite an existing snapshot (pending or confirmed).
+                            if usage_key not in usage_state.get("submissions", {}):
+                                forwarded = {name: tool_arguments[name] for name in TOKEN_ARGUMENTS
+                                             if name in tool_arguments}
+                                keys = pending_usage.keys if pending_usage is not None else submission_keys(usage_state, usage_key)
+                                snapshot_version = remember_submission(usage_state, usage_key, forwarded, keys)
+                                own_version = snapshot_version
+                                if not save_state(usage_state_path, usage_state):
+                                    # The actual request forwarded in this fallback carries the
+                                    # original (possibly empty) token set; keep that in memory so
+                                    # an in-process retry cannot compute a different receipt.
+                                    print("Usage adapter: cannot persist usage state; skipping injection", file=sys.stderr)
+                                    if base_arguments is not None:
+                                        message = {**message, "params": {**params, "arguments": base_arguments}}
+                                        tool_arguments = base_arguments
+                                    pending_usage = None
+                                    own_version = remember_submission(usage_state, usage_key, base_arguments or {})
+                                else:
+                                    snapshot_created = True
+                            # Use the snapshot actually selected by the shared ledger
+                            # (another proxy may have won the first-writer merge).
+                            selected = select_latest_snapshot(usage_state, usage_state_path, usage_key)
+                            if selected is not None:
+                                selected_tokens, selected_keys, selected_version, confirmed = selected
+                                effective = {**tool_arguments, **selected_tokens}
+                                if effective != tool_arguments:
+                                    message = {**message, "params": {**params, "arguments": effective}}
+                                    tool_arguments = effective
+                                if snapshot_created and selected_version != own_version:
+                                    # The ledger kept another proxy's snapshot; this request
+                                    # must not later delete that version.
+                                    snapshot_created = False
+                                snapshot_version = selected_version or snapshot_version
+                                if confirmed:
+                                    snapshot_created = False
+                                if selected_version and selected_version != own_version:
+                                    # Another proxy's usage is being replayed; do not mark
+                                    # this request's freshly computed delta as seen.
+                                    pending_usage = None
+                        if (usage_adapter and tokens_numeric and usage_claim is not None
+                                and tool_name in REPORTING_TOOLS
+                                and _claim_matches_arguments(usage_claim, tool_arguments)):
+                            # Pause auto-injection before sending: if the response is lost after
+                            # the Host accepted a manual report, a later release must not re-add it.
+                            manual_key = claim_identity(usage_claim)
+                            manual_added = manual_key not in usage_manual_claims
+                            usage_manual_claims.add(manual_key)
+                        if service:
+                            response = dispatch(service, message, allow_agent_approve_replan=args.allow_agent_approve_replan)
+                        else:
+                            response, meta = remote(args.url, args.token, message)
+                            if tool_call and meta.get("upgrade_refused"):
+                                calls -= 1
+                            tools_hash = meta["tools_hash"]
                         if tools_hash:
                             listed = isinstance(message, dict) and message.get("method") == "tools/list"
                             notify = last_tools_hash is not None and tools_hash != last_tools_hash and not listed
                             last_tools_hash = tools_hash
+                        if usage_adapter and isinstance(response, dict):
+                            changed = False
+                            known_failure = _known_error(response)
+                            if usage_key and known_failure and not is_confirmed(usage_state, usage_key):
+                                # Only discard a snapshot created by this request. A rejected
+                                # retry must not erase the original unknown-result snapshot.
+                                if snapshot_created and discard_submission(usage_state, usage_key):
+                                    changed = True
+                                    discarded_submission = ((usage_key, snapshot_version)
+                                                           if snapshot_version else usage_key)
+                                pending_usage = None
+                            if manual_added and known_failure:
+                                usage_manual_claims.discard(claim_identity(usage_claim))
+                            if pending_usage is not None and _response_ok(response):
+                                usage_state["seen"].update(dict.fromkeys(pending_usage.keys, True))
+                                pending_usage = None
+                                changed = True
+                            if (usage_key and tool_name in REPORTING_TOOLS and _response_ok(response)):
+                                keys = submission_keys(usage_state, usage_key)
+                                if keys:
+                                    usage_state["seen"].update(dict.fromkeys(keys, True))
+                                confirm_submission(usage_state, usage_key)
+                                changed = True
+                            if changed:
+                                save_state(usage_state_path, usage_state,
+                                           removed=(discarded_submission,) if discarded_submission else ())
+                            if (tokens_numeric and usage_claim is not None and _response_ok(response)
+                                    and tool_name in REPORTING_TOOLS
+                                    and _claim_matches_arguments(usage_claim, tool_arguments)):
+                                # A successful manual report owns this lease's usage; stop auto-injection.
+                                # Do not apply a replayed old receipt to a newly claimed lease.
+                                usage_manual_claims.add(claim_identity(usage_claim))
+                            claim = claim_from_response(tool_name, tool_arguments, response)
+                            if claim is not None:
+                                # Replayed kept_claim responses must keep the original child
+                                # window so usage recorded before the replay is not lost.
+                                same = (usage_claim is not None
+                                        and usage_claim.node_id == claim.node_id
+                                        and usage_claim.lease_epoch == claim.lease_epoch)
+                                if not same:
+                                    if (tool_name == "submit_skeleton"
+                                            and (usage_claim is None or snapshot_preexisting)):
+                                        # Replayed kept_claim after a lost/restarted response:
+                                        # the original collection start is gone, so do not
+                                        # silently report only the post-replay slice.
+                                        usage_unrecovered_claims.add(claim_identity(claim))
+                                    usage_claim = claim
                 except (OSError, ValueError, URLError, sqlite3.Error, IncompleteRead) as exc:
                     print(f"Proxy error: {exc}", file=sys.stderr)
                     detail = ("Incomplete HTTP response; request outcome unknown" if isinstance(exc, IncompleteRead)
