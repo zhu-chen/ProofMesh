@@ -64,7 +64,7 @@ def test_truncated_upgrade_notice_keeps_request_outcome_unknown(monkeypatch):
 
 @pytest.mark.parametrize("failure", ["overloaded", "truncated", "rpc_error"])
 def test_other_proxy_failures_still_spend_the_call(monkeypatch, failure):
-    packet = {"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "submit_proof", "arguments": {}}}
+    packet = {"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "verify_draft", "arguments": {}}}
     source = io.BytesIO(b"".join((json.dumps(dict(packet, id=i)) + "\n").encode() for i in (1, 2)))
     output = io.BytesIO()
     forwarded = []

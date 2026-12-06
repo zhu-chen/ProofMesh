@@ -328,8 +328,17 @@ def test_stdio_budget_and_graceful_handoff(service, tmp_path, limit):
     assert schema["properties"]["token_budget"]["deprecated"]
     if limit != "minutes":
         assert not replies[2]["result"]["isError"]
-    for reply in replies[2 if limit == "minutes" else 3:-3]:
-        assert reply["error"] == {"code": -32010, "message": BUDGET_MESSAGE}
+    start = 2 if limit == "minutes" else 3
+    # A final submit_proof is deliberately still forwarded at the cap (issue #139);
+    # the other work-starting calls stay blocked with a message naming the limit.
+    for index in range(start, 9):
+        name = messages[index]["params"]["name"]
+        if name == "submit_proof":
+            assert replies[index]["error"]["code"] == -32602  # Reaches argument validation.
+        else:
+            assert replies[index]["error"]["code"] == -32010
+            assert replies[index]["error"]["message"].startswith(BUDGET_MESSAGE)
+            assert "local budget:" in replies[index]["error"]["message"]
     assert not replies[-3]["result"]["isError"] and not replies[-2]["result"]["isError"]
     assert replies[-1]["error"]["code"] == -32602  # Dispatched to normal argument validation.
     assert row(service)["status"] == "OPEN"
@@ -364,3 +373,4 @@ def test_remote_stdio_time_cap_after_claim(service):
         finally:
             server.shutdown()
             worker.join()
+

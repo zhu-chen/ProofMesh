@@ -254,7 +254,11 @@ def test_stdio_upgrade_refusal_preserves_last_submit_call(tmp_path):
                         assert conn.execute("SELECT count(*) FROM submission_receipts").fetchone()[0] == 0
                 with control(socket_path) as command:
                     assert command("status")["phase"] == "serving"
-                requests = [rpc("tools/call", submit, id=i) for i in (2, 3)]
+                # The retry is the final submission (still allowed at the cap); a following
+                # work-starting call is the one that reports the exhausted local budget.
+                requests = [rpc("tools/call", submit, id=2),
+                            rpc("tools/call", {"name": "verify_draft",
+                                               "arguments": {"node_id": "toyRoot", "agent_id": "peer"}}, id=3)]
                 output, _ = proxy.communicate("".join(json.dumps(req) + "\n" for req in requests), timeout=5)
                 retried, capped = map(json.loads, output.splitlines())
                 assert "result" in retried and not retried["result"]["isError"], retried

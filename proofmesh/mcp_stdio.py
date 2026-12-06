@@ -20,7 +20,7 @@ from .rpc import HOST_UPGRADE_MESSAGE, dispatch, error
 from .service import ProofMeshService
 from .verifier import Verifier
 
-BUDGETED_TOOLS = ("claim_next_node", "claim_node", "renew_lease", "verify_draft", "submit_proof", "submit_refinement",
+BUDGETED_TOOLS = ("claim_next_node", "claim_node", "renew_lease", "verify_draft", "submit_refinement",
                   "submit_skeleton", "create_task", "replan_node", "claim_exploration", "claim_next_exploration", "renew_exploration",
                   "delegate_exploration", "check_exploration", "submit_exploration_candidate",
                   "guide_exploration_node", "apply_exploration_candidate", "review_exploration_candidate",
@@ -28,6 +28,18 @@ BUDGETED_TOOLS = ("claim_next_node", "claim_node", "renew_lease", "verify_draft"
 FINAL_HANDOFF_FIELDS = {"work_id", "agent_id", "epoch", "content", "category", "tokens_used"}
 BUDGET_MESSAGE = "Local participant budget exceeded; call save_checkpoint(release=True) or report_failure and stop"
 RESEARCH_BUDGET_MESSAGE = "Local participant budget exceeded; publish a final exploration handoff and stop"
+
+
+def budget_exceeded_message(args, started, calls, research=False):
+    """Name the exhausted local limit so the model can decide how to settle the lease."""
+    used = time.monotonic() - started
+    limits = []
+    if args.max_calls is not None:
+        limits.append(f"calls {calls}/{args.max_calls}")
+    if args.max_minutes is not None:
+        limits.append(f"minutes {used / 60:.1f}/{args.max_minutes:g}")
+    message = RESEARCH_BUDGET_MESSAGE if research else BUDGET_MESSAGE
+    return f"{message} (local budget: {', '.join(limits)})" if limits else message
 
 
 def remote(url, token, message):
@@ -162,7 +174,7 @@ def main():
                                        and FINAL_HANDOFF_FIELDS.issuperset(arguments))
                             blocked = name in BUDGETED_TOOLS or (name == "publish_exploration" and not handoff)
                     if blocked:
-                        budget_message = RESEARCH_BUDGET_MESSAGE if "exploration" in name else BUDGET_MESSAGE
+                        budget_message = budget_exceeded_message(args, started, calls, "exploration" in name)
                         response = error(message["id"], -32010, budget_message) if "id" in message else None
                     elif service:
                         response = dispatch(service, message, allow_agent_approve_replan=args.allow_agent_approve_replan)
