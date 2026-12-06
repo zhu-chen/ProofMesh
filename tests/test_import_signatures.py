@@ -48,11 +48,26 @@ def test_existing_tasks_and_role_scope(tmp_path):
         for name in (TARGET, "Other.Project", "Mathlib", "../outside", str(tmp_path), ""):
             error = call(svc, module_name=name)["error"]
             assert error["code"] == -32003 and str(tmp_path) not in error["message"]
-        assert call(svc, module_name="ResearchSupport.Unindexed")["result"]["isError"]
+        fallback = call(svc, module_name="ResearchSupport.Unindexed")["result"]
+        assert not fallback["isError"]
+        payload = json.loads(fallback["content"][0]["text"])
+        assert payload["revision"] == "v1" and payload["signatures"] == [] and payload["next_offset"] is None
+        assert "export_signatures.lean" in payload["hint"]
         assert call(svc, task_id="missing")["result"]["isError"]
         for offset in (True, -1, 2**63):
             assert call(svc, offset=offset)["result"]["isError"]
         assert tool_definition(TOOL)["inputSchema"]["required"] == ["task_id"]
+
+
+def test_unindexed_allowed_module_returns_hint_not_error(tmp_path):
+    with closing(ProofMeshDB(":memory:")) as db:
+        svc = ProofMeshService(db, Verifier("mock"))
+        svc.create_task(TARGET, "True", task_id="task", allowed_imports=[EXT])
+        result = call(svc, module_name=EXT)["result"]
+        assert not result["isError"]
+        payload = json.loads(result["content"][0]["text"])
+        assert payload["revision"] is None and payload["signatures"] == []
+        assert "hint" in payload
 
 
 def test_local_stdio_uses_host_index(tmp_path):

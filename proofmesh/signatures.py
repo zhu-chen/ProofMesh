@@ -77,7 +77,13 @@ class SignatureIndex:
             if not extension_module(module_name) or module_name == target or module_name not in allowed:
                 raise PermissionError("module is outside the task signature scope")
             if module_name not in self.modules:
-                raise ValueError("no signature index registered for this module")
+                # An allowed dependency without a registered index is a Host catalogue gap,
+                # not a member error: keep the retrieval path usable and explain the remedy.
+                return dict(revision=self.revision, signatures=[], next_offset=None,
+                            hint=("No signature index is registered for this module yet. Ask the Host operator "
+                                  "to export it with proofmesh/export_signatures.lean and restart the Host with "
+                                  "--import-signature-index (see docs/ARCHITECTURE.md). Until then use "
+                                  "search_task_imports or the module's public Lean sources for names."))
             modules = [module_name]
         else:
             modules = sorted((set(allowed) & self.modules.keys()) - {target})

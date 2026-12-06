@@ -22,7 +22,7 @@ PROVER_TOOLS = {
     "get_model_tiers": "Read the Host math-capability catalog and optionally classify a model_id.",
     "post_note": "Share a task-wide mathematical hint, blocker or question. Planners and admins can broadcast guidance.",
     "list_notes": "Read chronological task notes, optionally filtered by kind, node and exclusive note ID cursor.",
-    "get_allowed_import_signatures": "Read public declaration names and types in registered task imports. Pass next_offset as offset to continue.",
+    "get_allowed_import_signatures": "Read public declaration names and types in registered task imports. Pass next_offset as offset to continue. An allowed module without a registered index returns an empty page plus a hint instead of an error.",
     "search_task_imports": "Search declaration names or types across the task's registered imports and return up to five matches. Same fields as the paged reader.",
     "list_failure_history": "Read retained task-scoped failure evidence across nodes and versions; reference only, never a vote.",
     "list_open_nodes": "List open nodes in a task before model-specific claim checks.",
