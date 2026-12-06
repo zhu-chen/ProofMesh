@@ -22,6 +22,11 @@ try:  # The metacognition monitor is optional: a broken monitor must never block
 except Exception:  # pragma: no cover - import-time isolation
     metacognition = None
 
+try:  # The route reflector is read-only and optional: faults must never block core operations.
+    from . import reflector
+except Exception:  # pragma: no cover - import-time isolation
+    reflector = None
+
 logger = logging.getLogger(__name__)
 from .attribution import canonical_member, infer_model_family, normalize_harness, normalize_harness_version, normalize_model_id
 from .db import (FAILURE_CLASSES, NOTE_KINDS, REPLAN_PROPOSAL_STATUSES, ProofMeshDB, sqlite_count, start_session,
@@ -71,6 +76,26 @@ def _metacognition_unavailable(task_id, error):
                     "pending_proposals": 0, "meta_coverage": 0.0, "signal_counts": {},
                     "highest_severity": "none"},
         "global_signals": [], "nodes": [], "recommended_actions": [],
+    }
+
+
+def _reflector_unavailable(task_id, node_id, error):
+    """Degraded payload returned when the optional route reflector cannot run."""
+    detail = f"{type(error).__name__}: {error}"[:300] if str(error) else type(error).__name__
+    return {
+        "task_id": task_id,
+        "scope": "node" if node_id is not None else "task",
+        "node_id": node_id,
+        "generated_at": time.time(),
+        "available": False,
+        "degraded": True,
+        "error": detail,
+        "policy": "Reflector is a read-only advisory module. Its failure is isolated and must not block "
+                  "leasing, verification or merging.",
+        "feasibility": None,
+        "recommended_action": "continue",
+        "risks": [],
+        "recommendations": [],
     }
 
 
@@ -1905,6 +1930,38 @@ class ProofMeshService(InviteService, exploration.ExplorationService):
         except Exception as exc:  # fail-open boundary: never propagate monitor faults
             logger.warning("metacognition monitor failed for task %s: %s", task_id, exc)
             return _metacognition_unavailable(task_id, exc)
+
+    def reflect_route(self, task_id, node_id=None, max_findings=3):
+        """Return a deterministic read-only route feasibility assessment and advice.
+
+        Planners can invoke this on demand for an entire task (node_id=None) or
+        a specific node/branch (node_id set) to gauge rough route feasibility,
+        inspect falsifiable risk items and preservable verified subtrees, and
+        obtain an atomic handoff packet without mutating task state.
+        """
+        task_identifier(string(task_id, "task_id", 512))
+        if node_id is not None:
+            identifier(string(node_id, "node_id", 80))
+        if isinstance(max_findings, bool) or not isinstance(max_findings, int) or not 1 <= max_findings <= 10:
+            raise ValueError("max_findings must be an integer between 1 and 10")
+        if _identity.get()[0] not in ("planner", "admin"):
+            raise PermissionError("planner role required")
+        try:
+            with self.db.transaction(write=False) as conn:
+                required(conn, "SELECT task_id FROM tasks WHERE task_id=?", task_id)
+                if node_id is not None:
+                    row = conn.execute("SELECT task_id FROM nodes WHERE node_id=?", (node_id,)).fetchone()
+                    if row is None or row["task_id"] != task_id:
+                        raise KeyError(node_id)
+                if reflector is None:
+                    raise LookupError("reflector module unavailable")
+                return reflector.reflect_route(conn, task_id, node_id=node_id, max_findings=max_findings,
+                                               tier_overrides=self.tier_overrides)
+        except (KeyError, ValueError, PermissionError):
+            raise
+        except Exception as exc:  # fail-open boundary: never propagate reflector faults
+            logger.warning("route reflector failed for task %s (node=%s): %s", task_id, node_id, exc)
+            return _reflector_unavailable(task_id, node_id, exc)
 
     def get_task_credits(self, task_id):
         self.db.reclaim_expired_leases()

@@ -23,7 +23,7 @@ PROVER = {"propose_replan", "list_replan_proposals", "get_model_tiers", "claim_n
           "save_checkpoint", "report_failure", "renew_lease", "post_note", "list_notes", "list_failure_history", "get_allowed_import_signatures", "search_task_imports"}
 PLANNER = { "set_node_routing", "get_cluster_verifiers", "get_dispatch_queue", "update_task_policy", "create_task", "replan_node", "set_node_guidance", "force_release_node",
            "get_task_overview", "get_merged_proof", "get_task_credits", "get_leaderboard",
-           "get_metacognition_report", "review_count_counterexample"}
+           "get_metacognition_report", "reflect_route", "review_count_counterexample"}
 TASK = dict(task_id="toy", root_node_id="root", module_name=MODULE, frozen_statement="True")
 
 

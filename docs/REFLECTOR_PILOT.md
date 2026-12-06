@@ -2,6 +2,8 @@
 
 对应 [#66](https://github.com/zhu-chen/ProofMesh/issues/66)。数学负责人选择一条牵动多个分支的未证引理，独立会话找可检查的风险，Planner 回应，负责人决定是否调整。现有[单次引理复核模板](METACOGNITION.md#单次引理复核负责人按需使用)可直接用于手工基线。
 
+> **正式可调用模块**：除下方离线材料生成脚本 `examples/reflector_packet.py` 外，Planner 现可直接按需调用内置只读接口 `reflect_route(task_id, node_id=None, max_findings=3)`（MCP）、`GET /api/tasks/<task_id>/reflect`（REST）或 `proofmesh reflect`（CLI）。该模块在单次只读数据库事务内原子读取节点版本与实时状态（消除离线双文件导出的版本/状态竞态），基于可观测平台证据粗略评估当前路线可行度并输出分类风险、可保留已验证子树与非破坏性建议；不替代数学证明，也不自动改树或停派。
+
 ## 35 分钟走一遍
 
 1. **5 分钟，冻结输入。** 记下任务 ID、节点 ID、版本、原本准备怎样派单，以及本次要回答的一个问题。保存 `get_task_overview(task_id)` 返回的 JSON 对象为 `overview.json`。若监控已开启且可用，把 `get_metacognition_report(task_id, detail="full")` 的 JSON 对象另存为 `report.json`。监控返回 `available: false` 时省略 `--report`，沿用任务概览；从 MCP 回执中取工具结果本身。

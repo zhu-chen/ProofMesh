@@ -87,6 +87,7 @@ Planner 可直接用 MCP 完成整个任务：
 | `get_leaderboard` | 跨任务成员排名、模型和客户端汇总、总分及公式。 |
 | `get_task_credits` | 读取当前树的贡献计数和 Markdown 鸣谢。 |
 | `get_metacognition_report` | 读取确定性元认知监控器（需 Host 以 `--metacognition` 开启，默认关闭；关闭时返回 `enabled:false`）（`detail=summary` 只返回汇总与建议动作，`full` 附带逐节点证据）：`[meta]` 预测、同族重复、跨家族卡死、过期租约、重拆次数；只含枚举与计数，不含同伴原文。 |
+| `reflect_route` | 面向 Planner 的只读确定性路线 Reflector（按需调用，不改证明树与派发）：从单次原子只读事务评估任务或指定节点的粗略路线可行度（`blocked`/`low`/`medium`/`high` 及启发式分值与置信度），输出最多 `max_findings`（默认 3，上限 10）条按数学/形式化/结构/进度分类的可证伪风险、可保留的已验证子树、非破坏性建议动作与原子复核材料包；仅含聚合计数与冻结命题，不含同伴原文。 |
 
 `proof_body` 和 `glue_proof` 接受 `by ...` 等 Lean 证明项。服务构造定理声明。`statement` 是可跨行的闭合命题，需要参数时应写显式量词。子目标继承父节点导入。MCP 结果在 `result.content[0].text` 中，成功返回 JSON 文本，工具拒绝时 `isError=true`。验证结果的 `ok, guard_ok, errors, lean_error_digest, verifiable_fact, duration_ms, peak_rss_mb, backend, compiler_checked` 区分静态、编译和运行环境结果。
 
