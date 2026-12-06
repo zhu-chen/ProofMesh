@@ -451,6 +451,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, certificates.fetch(parts[2], self.role, self.member_id, download=bool(query)))
                 if len(parts) == 4 and parts[3] == "credits":
                     return self.reply(200, service.get_task_credits(parts[2]))
+                if len(parts) == 4 and parts[3] == "red-team":
+                    if self.role not in ("planner", "admin"):
+                        return self.reply(403, {"error": "planner role required"})
+                    return self.reply(200, service.run_red_team_audit(parts[2]))
                 if len(parts) == 4 and parts[3] == "metacognition":
                     if self.role not in ("planner", "admin"):
                         return self.reply(403, {"error": "planner role required"})
@@ -547,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
                 method == "tools/call" and tool in (
                     "renew_lease", "get_task_overview", "list_open_nodes", "get_merged_proof",
                     "get_task_credits", "get_leaderboard", "list_notes", "list_failure_history", "list_replan_proposals",
-                    "get_allowed_import_signatures", "search_task_imports", "get_model_tiers", "get_metacognition_report",
+                    "get_allowed_import_signatures", "search_task_imports", "get_model_tiers", "get_metacognition_report", "run_red_team_audit",
                     "get_cluster_verifiers", "get_dispatch_queue", "list_exploration", "read_exploration_context",
                     "renew_exploration"))
         if certificate_claim or not auxiliary:

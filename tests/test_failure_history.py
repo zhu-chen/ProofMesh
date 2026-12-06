@@ -162,10 +162,10 @@ def test_pagination_and_tool_catalog(service):
             break
     assert expected == actual and len(set(actual)) == 5
     assert service.list_failure_history("tree", before_id=1)["entries"] == []
-    for role, count in (("prover", 18), ("planner", 32), ("admin", 32)):
+    for role, count in (("prover", 18), ("planner", 33), ("admin", 33)):
         tools = tools_for_role(role)
         assert "list_failure_history" in tools and len(tools) == count
-    for role, count in (("prover", 18), ("planner", 33), ("admin", 33)):
+    for role, count in (("prover", 18), ("planner", 34), ("admin", 34)):
         catalog = dispatch(service, dict(jsonrpc="2.0", id=1, method="tools/list"),
                            member_id="reader", role=role, allow_agent_approve_replan=True)
         names = {tool["name"] for tool in catalog["result"]["tools"]}

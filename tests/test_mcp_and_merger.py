@@ -31,7 +31,7 @@ DEFAULT_MCP_TOOLS = {
     "renew_lease", "replan_node", "report_failure", "review_count_counterexample",
     "save_checkpoint", "set_node_guidance",
     "set_node_routing", "submit_proof", "submit_refinement", "submit_skeleton",
-    "update_task_policy", "verify_draft",
+    "run_red_team_audit", "update_task_policy", "verify_draft",
 }
 
 
