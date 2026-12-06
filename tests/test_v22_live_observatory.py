@@ -347,3 +347,24 @@ def test_dashboard_responsive_contract():
     assert 'prefers-reduced-motion' in PAGE
     assert 'max(12px,env(safe-area-inset-right)) 40px max(12px,env(safe-area-inset-left))' in PAGE
     assert '-webkit-overflow-scrolling:touch' in PAGE
+
+
+def test_join_and_invite_prompts_mention_token_reporting():
+    from proofmesh.dashboard import JOIN_PROMPT, PAGE, join_prompt
+
+    prompt = join_prompt(False)
+    assert 'Token 用量' in prompt
+    for field in ('input_tokens', 'output_tokens', 'tokens_used'):
+        assert field in prompt
+    assert '不要估算' in prompt
+    assert '不要重复填写' in prompt
+    assert '上次成功上报' in prompt
+    assert '不要每次从 claim 重新计算' in prompt
+    assert 'publish_exploration' in prompt and '只填 tokens_used' in prompt
+    assert 'Token 预算已暂停' in prompt
+    assert '不要为通过校验而少报' in prompt and 'category="blocked"' not in prompt
+    assert 'Token 用量' in JOIN_PROMPT
+    assert '普通提交/检查点首次按 claim' in PAGE and '不要为通过校验而少报' in PAGE
+    assert 'Token 预算已暂停' in PAGE
+    assert '若代理已自动附带，不要重复填写' in PAGE
+    assert '读不到留空，不要估算' in PAGE
