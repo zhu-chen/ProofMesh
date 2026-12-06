@@ -143,6 +143,12 @@ proofmesh connect --client gemini-cli
 proofmesh connect --client continue --json
 ```
 
+Windows 上 `Out-File -Encoding utf8`、部分编辑器或记事本会写出带 UTF-8 BOM 的 JSON；Antigravity 等 Go 客户端会直接拒绝加载整个文件（日志报 `invalid character '\ufeff'`）。用 `proofmesh connect --client antigravity --write ~/.gemini/config/mcp_config.json` 可直接写出无 BOM 的配置（文件已存在时加 `--force`），用 `proofmesh doctor --mcp-config <path>` 可检查 BOM 与 JSON 合法性。手工写文件时使用：
+
+```powershell
+[System.IO.File]::WriteAllText($path, $json, (New-Object System.Text.UTF8Encoding($false)))
+```
+
 | `--client` | 客户端 | 默认传输 | 注册位置 |
 | :--- | :--- | :--- | :--- |
 | `claude-desktop` | Claude Desktop | stdio 代理 | `~/Library/Application Support/Claude/claude_desktop_config.json` |

@@ -41,6 +41,22 @@ def print_json(value):
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
+def mcp_config_health(path):
+    """Check a JSON MCP client config; Go-based clients reject a leading UTF-8 BOM."""
+    path = path.expanduser()
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        return False, f"cannot read {path}: {exc}"
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return False, f"{path} starts with a UTF-8 BOM; save it as UTF-8 without BOM"
+    try:
+        json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        return False, f"{path} is not valid UTF-8 JSON: {exc}"
+    return True, f"{path} is UTF-8 JSON without BOM"
+
+
 def doctor(args):
     config = load_verifier_config(args.config, auto_discover=not args.no_auto_discover)
     paths = resolve_local_paths(args, config)
@@ -97,6 +113,9 @@ def doctor(args):
     required.add("python")
     if "lean_project" in required:
         required.update(("pinned_4.36.0", "mathlib_cache"))
+    if args.mcp_config:
+        check("mcp_config", *mcp_config_health(args.mcp_config))
+        required.add("mcp_config")
     for name, source in sources.items():
         checks[name]["source"] = source
     ok = all(checks[name]["ok"] for name in required)
@@ -734,6 +753,21 @@ def connect(args):
     rendered = client_adapters.render(client, args.mode, url=args.url, token_env=args.token_env,
                                       token_file=args.token_file)
     payload = rendered["payload"]
+    if args.write:
+        if rendered["kind"] != "json" or isinstance(payload, str):
+            print(f"{client.id} does not use a JSON config file; --write supports JSON clients only",
+                  file=sys.stderr)
+            return 2
+        path = args.write.expanduser()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+        try:
+            atomic_write(path, text, replace=args.force)
+        except FileExistsError:
+            print(f"{path} already exists; pass --force to overwrite it", file=sys.stderr)
+            return 2
+        print(path)
+        return 0
     if args.json:
         if rendered["kind"] == "argv":
             print_json({"client": client.id, "kind": "command", "shell": args.shell, "command": payload})
@@ -834,6 +868,8 @@ def main(argv=None):
     p = commands.add_parser("doctor", help="inspect the verifier environment")
     add_local_options(p)
     p.add_argument("--write-config", type=Path)
+    p.add_argument("--mcp-config", type=Path,
+                   help="check a JSON MCP client config for a UTF-8 BOM or invalid JSON")
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=doctor)
     p = commands.add_parser("clients", help="list agent clients with documented MCP registration")
@@ -850,6 +886,9 @@ def main(argv=None):
                    default="cmd" if sys.platform == "win32" else "posix",
                    help="shell syntax for command output (default: this platform's shell)")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--write", type=Path, metavar="PATH",
+                   help="write a JSON client config to PATH as UTF-8 without BOM")
+    p.add_argument("--force", action="store_true", help="overwrite the --write target if it exists")
     p.set_defaults(run=connect)
     p = commands.add_parser("init-tokens", help="generate private member credentials")
     p.add_argument("--planner")
